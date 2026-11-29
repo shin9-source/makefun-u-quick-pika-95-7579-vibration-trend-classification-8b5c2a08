@@ -35,9 +35,13 @@ def classify(ts, vs):
     # Primary: a >=3x gap. Fallback: a >=1.5x gap, only for a tight low
     # cluster (an interleaved floor whose values bridge the gap).
     # Gates stop a big step's pre-level being mistaken for a floor: the
-    # low cluster must sit >=3x below the global median, and either its
-    # time range must overlap the active readings' range (interleaved
-    # floor) or it must sit >=15x below the global median (a lone block).
+    # low cluster must sit >=3x below the HIGH cluster's median, and
+    # either its time range must overlap the active readings' range
+    # (interleaved floor) or it must sit >=15x below the high median
+    # (a lone block). The reference is the high cluster, never the
+    # global median: when floor readings are >= half the case, the
+    # global median itself is a floor value and the gates would reject
+    # a genuine floor block (e.g. floor 0-60d, active 60-90d).
     pos = sorted(x for x in lv_all if x is not None)
     is_low = [False] * n
     if len(pos) >= 4:
@@ -46,7 +50,6 @@ def classify(ts, vs):
             g = pos[i + 1] - pos[i]
             if g > bg:
                 bg, bi = g, i
-        glob = med(pos)
         need = max(2.0, 0.05 * n)
         for gmin in (LOG3, math.log10(1.5)):
             if bg < gmin:
@@ -56,8 +59,6 @@ def classify(ts, vs):
                 break
             lo, hi = pos[:bi + 1], pos[bi + 1:]
             if med(hi) - med(lo) < LOG3:
-                break
-            if med(lo) > glob - LOG3:
                 break
             thr = (pos[bi] + pos[bi + 1]) / 2.0
             tlo = [ts[k] for k in range(n)
@@ -72,7 +73,7 @@ def classify(ts, vs):
                 q = statistics.quantiles(lo, n=4)
                 if q[2] - q[0] > 0.25:
                     break
-            if not overlap and med(lo) > glob - math.log10(15.0):
+            if not overlap and med(lo) > med(hi) - math.log10(15.0):
                 break
             is_low = [(x is None or x < thr) for x in lv_all]
             break
@@ -245,7 +246,13 @@ def confirmed(onset, act_t):
         return False
     if pre_t[-1] - pre_t[0] < 10.0:
         return False
-    if post_t[-1] - post_t[0] < 14.0:
+    # Post span is measured from the last pre-departure reading, not
+    # from the refined midpoint onset: the true departure starts
+    # somewhere in [last pre, first elevated], so the midpoint estimate
+    # can sit up to a sampling gap late and must not disqualify a
+    # confirmable change (e.g. a slow rise with only ~15d of post data
+    # whose refined onset lands 0.5d late, leaving 13.97d < 14d).
+    if post_t[-1] - pre_t[-1] < 14.0:
         return False
     return True
 
